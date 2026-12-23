@@ -6,7 +6,7 @@
 
 **WorkBuddy 成长中心 · 全能签到脚本 · 单文件自包含（含国际版每日活跃与只读任务状态）**
 
-> 当前版本：**v58**（2026-11-24） · 最新更新：统一六语文档中的国际版任务口径，默认只读核对，实验开关才尝试执行且不保证结算
+> 当前版本：**v67**（2026-12-15） · 最新更新：日志按任务 API 精简 —— 等级任务折叠、已领奖静默、汇总只算成长任务
 
 [简体中文](README.md) · [English](docs/README.en.md) · [繁體中文](docs/README.zh-Hant.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Português (BR)](docs/README.pt-BR.md)
 
@@ -20,7 +20,7 @@
 <img src="https://img.shields.io/badge/License-MIT-F472B6?style=for-the-badge" />
 <a href="https://github.com/L0NE-6/WorkBuddy-Daily/releases"><img src="https://img.shields.io/badge/%E2%AC%87%20Download-Releases-2ea44f?style=for-the-badge&logo=github" /></a>
 
-[✨ 速览](#-30-秒速览) · [🚀 青龙部署](#-部署方式一青龙面板三步) · [☁️ Actions](#-部署方式二github-actions零服务器--推荐) · [🔐 登录工具](#-登录工具短信验证码获取-token) · [🔧 环境变量](#-环境变量) · [⏰ 定时排查](#-私有仓库--import-后定时不触发issue-43) · [🚫 使用边界](#usage-policy) · [✦ 星轨](#-星轨-star-trail)
+[✨ 速览](#-30-秒速览) · [🚀 青龙部署](#-部署方式一青龙面板三步) · [☁️ Actions](#-部署方式二github-actions零服务器--推荐) · [🔐 登录工具](#-登录工具短信验证码获取-token) · [🐧 青龙本地登录](#-青龙本地登录) · [🔧 环境变量](#-环境变量) · [⏰ 定时排查](#-私有仓库--import-后定时不触发issue-43) · [🚫 使用边界](#usage-policy) · [✦ 星轨](#-星轨-star-trail)
 
 </div>
 
@@ -158,6 +158,7 @@ pip3 install requests
 | `WORKBUDDY_TOKEN` | ⬜ | 国际版单账号兜底（登录态） |
 | `WORKBUDDY_INTL_MODELS` | ⬜ | 可选，国际版保活模型链，逗号分隔 |
 | `PUSHPLUS_TOKEN` | ⬜ | 可选，PushPlus 推送令牌 |
+| `PLUSPLUS_TOKEN` | ⬜ | 国际版 PushPlus 别名；也兼容 `PUSHPLUS_TOKEN` |
 | `BARK_URL` | ⬜ | 可选，Bark 推送（iOS），如 `https://api.day.app/xxxxxxxx` |
 | `WXPUSHER_APP_TOKEN` | ⬜ | 可选，WxPusher 应用令牌（`AT_` 开头），在 wxpusher.zjiecode.com 创建应用后获得 |
 | `WXPUSHER_UID` | ⬜ | 可选，WxPusher 用户 UID（`UID_` 开头），多个用逗号/分号分隔 |
@@ -173,6 +174,9 @@ pip3 install requests
 | `WORKBUDDY_MP_GAP` | ⬜ | 可选，mp 对话事件间隔秒数（默认 `45`，调小可提速但可能被上游反作弊回滚） |
 | `WORKBUDDY_ACTIVITY_STATE` | ⬜ | 可选，每日活跃上报的本地去重文件路径 |
 | `WORKBUDDY_ACTIVITY_CHAT_FALLBACK` | ⬜ | 可选，合成活跃事件未点亮热力图时是否补一次真实对话（默认 `1`） |
+| `WORKBUDDY_ACTIVITY_FORCE_CHAT` | ⬜ | 可选，**强制真实对话模式**：跳过合成 `chat_request_send`，直接用免费模型（glm-5.2）跑一次对话点亮「活跃地图/热力图」（默认关闭）。对应 issue #68；也可用 `--activity-force-chat` |
+| `WORKBUDDY_SKIP_CAMPAIGN_APP` | ⬜ | 可选，设为 `1` 时跳过星巴克活动的「解锁 App 强大能力」任务 —— 该任务会真跑一轮云端对话（prompt 固定 `你只需要回复"Hi"`），会在客户端留下大量 `Simple greeting test` 会话（issue #70）。跳过则少 100 积分 |
+| `WORKBUDDY_CAMPAIGN_APP_CLEANUP` | ⬜ | 可选，默认开启。该任务跑完对话后，**等判据落库再删掉会话**，避免客户端堆满 `Simple greeting test`。设 `0` 可保留会话（排查问题用） |
 | `WORKBUDDY_BENEFIT_STATE` | ⬜ | 可选，补偿/礼包本地期次防重文件路径 |
 | `WORKBUDDY_STATE_DIR` | ⬜ | 可选，状态文件目录（`wb_refresh_tokens.json` / `WORKBUDDY_ACCESS_TOKEN.txt` / 补偿防重等）。不设＝脚本同级目录（原行为）；容器部署、脚本目录只读，或升级会覆盖脚本目录时，指向持久目录可避免轮换后的令牌库被一并替换 |
 | `WORKBUDDY_SIGN_RETRY` | ⬜ | 可选，签到瞬时失败补签状态文件路径（默认 `workbuddy_sign_retry.json`）；仅保存 UID 哈希 |
@@ -276,6 +280,25 @@ python workbuddy_login.py --verify           # 登录后额外验证 RT 是否�
 > 🛠️ **实现说明**：走官方**插件登录接口** `/v2/plugin/login/send-sms` 与 `/v2/plugin/login/token`，由服务端直接下发 `accessToken` / `refreshToken`，**不再解析 Keycloak 登录页表单**；输出前还会校验 JWT 三段结构、typ 和国内签发域，避免 `12153 token format error` 被带到后续任务。
 
 ---
+## 🐧 青龙本地登录
+
+> 青龙面板里跑不了交互式登录（要在终端敲手机号、验证码），所以单独拆了一个**免交互**的青龙版登录工具：`qinglong_local_login.py`。先把手机号写入青龙环境变量 `WORKBUDDY_PHONE`，再分两次执行：
+
+```bash
+# 第 1 步：发送短信验证码
+task qinglong_local_login.py -- send
+
+# 第 2 步：把验证码写入仅当前用户可读的文件，
+# 设置 WORKBUDDY_SMS_CODE_FILE 指向该文件，然后提交登录
+task qinglong_local_login.py -- login
+```
+
+**流程**：第 1 步向 `WORKBUDDY_PHONE` 对应账号发送验证码 → 收到短信后把验证码写入受保护文件，并通过 `WORKBUDDY_SMS_CODE_FILE` 提供给第 2 步；也支持 `WORKBUDDY_SMS_CODE` 或 stdin。服务端下发 Token 后会先刷新并校验 AT/RT，再写入 `WORKBUDDY_STATE_DIR`（未设置时用脚本同级目录）下的 `wb_credential.txt`（文件权限 `0600`，日志只打掩码）。若面板配了 `QL_CLIENT_ID` / `QL_CLIENT_SECRET`，会自动把凭据写进环境变量 `WORKBUDDY_REFRESH_TOKEN`（多账号：同一手机号覆盖、不同手机号保留）并删除本地临时文件；没配的话，把 `wb_credential.txt` 里那行 `手机号:AT:RT` 手动贴进变量即可。
+
+> ⚠️ 验证码、AT、RT 一律不打进日志；两次调用之间不要超过 300 秒，否则验证码过期要重发。验证码发送过于频繁会被上游限流，等 60 秒再试。
+
+---
+
 ## 🔑 如何获取变量值（首次必看）
 
 > 目标：拿到一行 `手机号:AT:RT`，其中 AT / RT 都是 **`eyJ` 开头的明文 JWT**。
@@ -387,6 +410,8 @@ python daily_forward.py daily.log --wx
 | `WORKBUDDY_MP_GAP` | ⬜ | 可选，mp 对话事件之间的间隔秒数（默认 `45`） |
 | `WORKBUDDY_ACTIVITY_STATE` | ⬜ | 可选，每日活跃上报的本地去重文件路径（默认 `workbuddy_activity_state.json`） |
 | `WORKBUDDY_ACTIVITY_CHAT_FALLBACK` | ⬜ | 可选，热力图仍为 0 时是否补一次真实对话（默认开启） |
+| `WORKBUDDY_ACTIVITY_FORCE_CHAT` | ⬜ | 可选，强制真实对话模式：不发合成事件，直接调免费模型完成一次对话点亮活跃地图（默认关闭，等价 `--activity-force-chat`） |
+| `WORKBUDDY_SKIP_CAMPAIGN_APP` | ⬜ | 可选，`1` = 跳过星巴克活动里会真跑对话的「解锁 App 强大能力」任务（避免产生 `Simple greeting test` 会话，少 100 积分） |
 | `WORKBUDDY_BENEFIT_STATE` | ⬜ | 可选，补偿/礼包本地期次防重文件路径（默认 `workbuddy_benefit_state.json`） |
 | `WORKBUDDY_STATE_DIR` | ⬜ | 可选，状态文件目录（令牌库 `wb_refresh_tokens.json`、`WORKBUDDY_ACCESS_TOKEN.txt`、补偿防重等的默认落点）。不设＝脚本同级目录（原行为）；容器部署、脚本目录只读，或升级会覆盖脚本目录时，指向持久目录可避免轮换后的令牌库被一并替换 |
 | `WORKBUDDY_SIGN_RETRY` | ⬜ | 可选，签到瞬时失败补签状态文件路径（默认 `workbuddy_sign_retry.json`）；仅保存 UID 哈希，不保存凭据或用户标识 |
@@ -427,6 +452,8 @@ python daily_forward.py daily.log --wx
 >
 > 另外两种体检看不出来的情况：③ 该 RT 已被其他工具（面板/网关/另一台机器）轮换过；④ 粘的是 `CodeBuddyExtension\Data\Public\auth` 里**别的应用**的 token。最稳的做法：`python workbuddy_login.py` 重新登录拿最新一行。
 
+> ⚠️ **日志出现 `invalid_grant: refresh token revoked` 怎么办？** 这不是格式错误，而是服务端已经轮换或撤销了这个 RT，旧 RT 不能再使用。青龙用户请把 `WORKBUDDY_STATE_DIR` 指到持久目录（例如 `/ql/data/workbuddy_state`），确认同一账号没有两个定时任务或两台机器同时续期；然后重新运行 `python workbuddy_login.py`，把最新输出的 `手机号:AT:RT` 更新到环境变量。公开 Actions/Fork 不会提交轮换后的 `wb_refresh_tokens.json`，需要手动维护 Secret；私有仓库或持久状态目录才会自动保存新 RT。若更新后仍立即报 revoked，先检查是否有其他工具正在使用同一账号。
+
 ---
 
 ## 🧭 任务结果语义
@@ -466,7 +493,7 @@ WorkBuddy 的任务和活动使用多种服务端状态，脚本统一按以下�
 | 5 | 体验资料库 | web 域点击事件 |
 | 6 | 腾讯轻量云专家 | 真实对话 + 桌面链（`has_expert`）+ `actual_use(mode:LOCAL)` |
 | 7 | 和平精英主题 | 主题目录取真 `resource_key` + `appearance_skin_apply` 遥测 |
-| 8 | 发现应用 | Buddy 五连事件链 |
+| 8 | 发现应用 | Buddy 五连事件链；`Buddy_APP_Click`（体验发现应用，5.12.3 指纹）已登记，新 code 按标题动态识别兜底 |
 | 9 | 企鹅教师助手 | Buddy 五连事件链 |
 | 10 | GLM-5.2模型对话 | 真实 AI 对话 |
 | 11 | 和AI聊天5次 | 真实 AI 对话 |
@@ -573,6 +600,8 @@ WorkBuddy 的任务和活动使用多种服务端状态，脚本统一按以下�
 >
 > 🔥 国内版签到后会补发一条 `chat_request_send` 活跃事件，并以成长热力图 `score > 0` 确认真正计分。HTTP 200 但当天仍为 0 时，默认补一次真实对话再回读；仍未计分则不写本地完成标记，下轮继续重试。
 >
+> 🗺️ **活跃地图 / 热力图只认真实对话时**：默认流程是「先发合成 `chat_request_send` → 回读热力图 → 为 0 再补真实对话」。如果账号的活跃地图只认真实对话（issue #68），加 `WORKBUDDY_ACTIVITY_FORCE_CHAT=1` 或 `python workbuddy_daily.py --activity-force-chat`，脚本会**跳过合成事件**，直接调免费模型 `glm-5.2` 完成一次对话，再用 `score > 0` 回读确认，确认后才写本地完成标记。
+>
 > 💤 签到回执出现 `credit_delayed=true` 时按“积分待入账”处理，不再当成缺少奖励；签到连签仍读取 `streak_days`，不会与成长热力墙的活跃连签混用。
 >
 > 🎯 专家体验任务：`WorkBuddy_Valorant` 与 `expert_use_*` 族都走真实对话、召唤和 `actual_use(mode:LOCAL)` 链；市场按职业名分页搜索后必须用 `expert_id` 精确落位，昵称和职业名分别写入 `name / expertTitle`。任务 `jump_url` 里的合法官方专家深链可安全覆盖内置 ID，未来新增的 `expert_use_*` code 也能自动解析。
@@ -611,7 +640,7 @@ WorkBuddy 的任务和活动使用多种服务端状态，脚本统一按以下�
 - **⏰ 智能续期**：距上次刷新 > 10 天或 AT 7 天内过期才刷新，避免无谓轮换。
 - **🔄 API 重试**：网络错误 / 5xx 自动指数退避重试 3 次；`--gap` 可调写动作间隔防频控。
 - **🎛️ 子任务开关**：`WORKBUDDY_TASKS`（白名单）/ `WORKBUDDY_SKIP_TASKS`（黑名单）可自由裁剪要执行的子任务（含玩法），被跳过的任务不会被完成也不会被领奖——适合把积分分摊到后面几个月领。
-- **🔗 稳定设备指纹**：每账号稳定派生 machineId/sessionId/qimei36；国内桌面 UA、版本、commit、releaseDate、CPU/内存与 5.9.3 真机口径对齐。
+- **🔗 稳定设备指纹**：每账号稳定派生 machineId/sessionId/qimei36；国内桌面 UA、版本、commit、releaseDate、CPU/内存与 5.12.3 分发包口径对齐（2026-12 起「发现应用」类任务要求电脑端 ≥ 5.12.3）。
 - **🔄 续期头对齐**：CN refresh 带当前 AT 的 `Authorization: Bearer ...`、`X-Request-ID`、`X-User-Id`、`X-Domain`；AT/uid 缺失时保持旧的纯 RT 刷新形态，不伪造身份。
 - **💰 积分明细口径**：`credits_report.py` 的 `get-user-resource` 带分页 / 产品码 / 状态 / 到期时间窗，按 `CycleCapacityRemain[Precise]` 与 `CapacityType=4` 区分月度资源；旧 `CapacityRemain` 回包仍可读。
 - **📡 多域上报**：桌面域 + Web 域 + 小程序域三通道事件上报，完整覆盖所有任务类型。
@@ -722,6 +751,7 @@ WorkBuddy-Daily/
 │       └── workbuddy.yml        # GitHub Actions 定时工作流
 ├── workbuddy_daily.py           # 国内版主脚本（签到/任务/玩法，单文件自包含）
 ├── workbuddy_login.py           # 国内版登录工具（短信验证码换 Token）
+├── qinglong_local_login.py      # 青龙本地登录（免交互，两步命令换 Token）
 ├── workbuddy_intl_daily.py      # 国际版每日活跃 + 只读等级任务状态
 ├── workbuddy_intl_login.py      # 国际版设备授权登录工具
 ├── credits_report.py            # 可选：积分余额与到期报告
@@ -755,7 +785,7 @@ available for personal users」（2026-10-07 实测口径）。脚本会**自动
 ---
 
 ## 📦 版本与发布
-- **当前发布版**：`v58`（2026-11-24，国际版任务文档口径统一）· **脚本版本**：`v3.55` · **登录工具**：`v2.1`
+- **当前发布版**：`v67`（2026-12-15，日志按任务 API 精简）· **脚本版本**：`v3.61` · **登录工具**：`v2.1`
 
 - **每次更新单独发一个 Release**：编号 `v1` → `v2` → `v3` …依次递增，**历史版本保留可下载，不覆盖、不合并**（方便回看与回退）
 
